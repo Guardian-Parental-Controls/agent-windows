@@ -103,15 +103,14 @@
                     Wait="yes" />
             </Component>
             
-            <Component Id="InstallConfigIni" Guid="f4b27670-3df1-4322-87eb-12df713f01af">
+            <Component Id="InstallConfigIni" Guid="f4b27670-3df1-4322-87eb-12df713f01af" KeyPath="yes">
                 <IniFile Id="InstallServerUrl"
                          Directory="INSTALLFOLDER"
                          Name="install.ini"
                          Section="install"
                          Key="server_url"
                          Value="[SERVER_URL]"
-                         Action="addLine"
-                         KeyPath="yes" />
+                         Action="addLine" />
                 <IniFile Id="InstallRegistrationToken"
                          Directory="INSTALLFOLDER"
                          Name="install.ini"
