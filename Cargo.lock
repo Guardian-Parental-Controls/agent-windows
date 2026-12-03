@@ -720,8 +720,8 @@ dependencies = [
 
 [[package]]
 name = "guardian-agent-common"
-version = "1.0.0"
-source = "git+https://github.com/Guardian-Parental-Controls/agent-common?rev=fc2a238c3d18e075e8092f2ce2711a6912ef1690#fc2a238c3d18e075e8092f2ce2711a6912ef1690"
+version = "1.1.0"
+source = "git+https://github.com/Guardian-Parental-Controls/agent-common?rev=2b1f449679312153170402eff617ee86693e271c#2b1f449679312153170402eff617ee86693e271c"
 dependencies = [
  "chrono",
  "futures-util",
@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-agent-windows"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

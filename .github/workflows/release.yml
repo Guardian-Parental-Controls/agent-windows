@@ -1,21 +1,16 @@
-name: Release
+name: Release candidate
 
 on:
-  push:
-    tags:
-      - "v*"
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag to build (for example v1.0.0)"
-        required: true
-        type: string
+  repository_dispatch:
+    types: [release-candidate]
+
+run-name: Release candidate ${{ github.event.client_payload.release_run_id }}
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.workflow }}-${{ github.ref }}
+  group: release-${{ github.workflow }}-${{ github.event.client_payload.release_run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -24,26 +19,41 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      source_ref: ${{ steps.meta.outputs.source_ref }}
+      agent_common_ref: ${{ steps.meta.outputs.agent_common_ref }}
     steps:
       - id: meta
+        env:
+          VERSION: ${{ github.event.client_payload.version }}
+          TAG: ${{ github.event.client_payload.tag }}
+          SOURCE_REF: ${{ github.event.client_payload.source_ref }}
+          AGENT_COMMON_REF: ${{ github.event.client_payload.agent_common_ref }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            TAG="${{ inputs.tag }}"
-          else
-            TAG="${GITHUB_REF_NAME}"
-          fi
-          TAG="${TAG#refs/tags/}"
-          VERSION="${TAG#v}"
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$TAG" == "v$VERSION" ]]
+          [[ "$SOURCE_REF" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$AGENT_COMMON_REF" =~ ^[a-f0-9]{40}$ ]]
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "source_ref=${SOURCE_REF}" >> "$GITHUB_OUTPUT"
+          echo "agent_common_ref=${AGENT_COMMON_REF}" >> "$GITHUB_OUTPUT"
 
   build:
     needs: resolve
+    permissions:
+      contents: read
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: ${{ needs.resolve.outputs.source_ref }}
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: Guardian-Parental-Controls/agent-common
+          ref: ${{ needs.resolve.outputs.agent_common_ref }}
+          path: _agent-common
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
 
@@ -51,7 +61,9 @@ jobs:
         run: choco install wixtoolset -y --no-progress
 
       - name: Build guardian-agent
-        run: cargo build --release --bin guardian-agent
+        run: >-
+          cargo build --release --bin guardian-agent
+          --config 'patch."https://github.com/Guardian-Parental-Controls/agent-common".guardian-agent-common.path="_agent-common"'
 
       - name: Package MSI
         shell: pwsh
@@ -75,99 +87,3 @@ jobs:
         with:
           name: windows-x86_64
           path: dist/guardian-agent-x86_64-pc-windows-msvc.msi*
-
-  publish:
-    needs: [resolve, build]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ needs.resolve.outputs.tag }}
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: windows-x86_64
-          path: artifacts
-
-      - name: Recreate empty immutable release (backfill)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="${{ needs.resolve.outputs.tag }}"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            exit 0
-          fi
-          ASSETS="$(gh release view "$TAG" --json assets -q '.assets|length')"
-          IMMUTABLE="$(gh release view "$TAG" --json isImmutable -q .isImmutable)"
-          if [[ "$ASSETS" == "0" && "$IMMUTABLE" == "true" ]]; then
-            echo "Removing empty immutable release ${TAG} so binaries can be attached"
-            gh release delete "$TAG" --yes
-          fi
-
-      - name: Publish GitHub release assets
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          tag_name: ${{ needs.resolve.outputs.tag }}
-          name: ${{ needs.resolve.outputs.tag }}
-          generate_release_notes: true
-          files: artifacts/*
-
-      - name: Create automation token
-        id: app-token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
-        with:
-          app-id: ${{ secrets.GUARDIAN_VERSIONS_APP_ID }}
-          private-key: ${{ secrets.GUARDIAN_VERSIONS_PRIVATE_KEY }}
-          owner: Guardian-Parental-Controls
-          repositories: versions
-
-      - name: Publish versions feed component
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ needs.resolve.outputs.tag }}
-          VERSION: ${{ needs.resolve.outputs.version }}
-          REPO: ${{ github.repository }}
-        run: |
-          python3 <<'PY'
-          import base64
-          import json
-          import os
-          import subprocess
-          from pathlib import Path
-
-          tag = os.environ["TAG"]
-          version = os.environ["VERSION"]
-          owner_repo = os.environ["REPO"]
-          base = f"https://github.com/{owner_repo}/releases/download/{tag}"
-          msi = "guardian-agent-x86_64-pc-windows-msvc.msi"
-
-          checkout = subprocess.run(
-              [
-                  "gh",
-                  "api",
-                  "repos/Guardian-Parental-Controls/versions/contents/components/agent-windows.json",
-                  "--jq",
-                  ".content",
-              ],
-              check=True,
-              capture_output=True,
-              text=True,
-          )
-          current = json.loads(base64.b64decode(checkout.stdout).decode("utf-8"))
-          payload = {
-              **current,
-              "component": "agent-windows",
-              "version": version,
-              "repository": f"https://github.com/{owner_repo}",
-              "artifacts": [
-                  {
-                      "id": "windows-x86_64",
-                      "url": f"{base}/{msi}",
-                      "checksum_url": f"{base}/{msi}.sha256",
-                  }
-              ],
-          }
-          body = {"event_type": "component-release", "client_payload": payload}
-          Path("dispatch.json").write_text(json.dumps(body), encoding="utf-8")
-          PY
-          gh api --method POST repos/Guardian-Parental-Controls/versions/dispatches --input dispatch.json

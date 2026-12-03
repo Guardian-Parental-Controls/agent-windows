@@ -1,6 +1,6 @@
 [package]
 name = "guardian-agent-windows"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Guardian Windows agent"
@@ -11,7 +11,7 @@ name = "guardian-agent"
 path = "src/main.rs"
 
 [dependencies]
-guardian_agent = { package = "guardian-agent-common", git = "https://github.com/Guardian-Parental-Controls/agent-common", rev = "fc2a238c3d18e075e8092f2ce2711a6912ef1690" }
+guardian_agent = { package = "guardian-agent-common", git = "https://github.com/Guardian-Parental-Controls/agent-common", rev = "2b1f449679312153170402eff617ee86693e271c" }
 tokio = { version = "1.35", features = ["full"] }
 tokio-tungstenite = { version = "0.21", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 serde = { version = "1.0", features = ["derive"] }
