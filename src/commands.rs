@@ -18,6 +18,19 @@ pub async fn handle_command(
     args: &serde_json::Value,
 ) -> CommandOutcome {
     match action {
+        "file_job_start" => match crate::files::start_file_job(args) {
+            Ok(job_id) => outcome(
+                true,
+                "File job accepted".to_string(),
+                serde_json::json!({ "accepted": true, "job_id": job_id }),
+            ),
+            Err(message) => outcome(false, message, serde_json::json!({})),
+        },
+        "file_access_request" => outcome(
+            true,
+            "File access setup is not needed on this device".to_string(),
+            serde_json::json!({ "opened": false }),
+        ),
         "sync_screenshot_policy" => {
             match screenshot::apply_screenshot_policy(get_screenshot_policy_handle(), args) {
                 Ok(()) => {

@@ -6,6 +6,7 @@ pub mod commands;
 pub mod domain_notify;
 pub mod domain_policy;
 pub mod extension_policy;
+pub mod files;
 pub mod firewall;
 pub mod installed_apps;
 pub mod inventory;
