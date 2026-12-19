@@ -22,6 +22,10 @@ fn init_sentry() -> Option<sentry::ClientInitGuard> {
 async fn main() {
     let _sentry_guard = init_sentry();
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--screenshot-helper") {
+        guardian_agent_windows::screenshots::run_capture_helper(args.get(2).map(String::as_str));
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("--install-config-from-ini") {
         let result = read_install_ini().and_then(|(server_url, registration_token)| {
             guardian_agent_windows::windows_security::write_install_config(

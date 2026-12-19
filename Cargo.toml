@@ -53,3 +53,6 @@ windows-sys = { version = "0.52", features = [
     "Win32_System_StationsAndDesktops",
 ] }
 windows-service = "0.6.0"
+
+[dev-dependencies]
+tokio = { version = "1.35", features = ["test-util"] }
