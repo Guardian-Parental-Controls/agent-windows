@@ -16,6 +16,8 @@ use std::process::Command;
 
 const MAX_CAPTURE_WIDTH: u32 = 1280;
 const JPEG_QUALITY: u8 = 75;
+const THUMBNAIL_MAX_WIDTH: u32 = 320;
+const THUMBNAIL_JPEG_QUALITY: u8 = 60;
 
 #[derive(Clone, Debug)]
 pub struct ScreenshotPolicy {
@@ -86,11 +88,17 @@ struct ScreenshotReportMessage<'a> {
     content_hash: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     active_window_title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thumbnail_mime_type: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thumbnail_base64: Option<String>,
     data_base64: String,
 }
 
 pub fn build_screenshot_report(capture: &CapturedScreenshot) -> Result<String, String> {
     let content_hash = hex::encode(Sha256::digest(&capture.jpeg_bytes));
+    let thumbnail_base64 = encode_thumbnail_jpeg(&capture.jpeg_bytes)
+        .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
     let payload = ScreenshotReportMessage {
         message_type: "screenshot_report",
         screenshot_id: Uuid::new_v4().to_string(),
@@ -101,6 +109,8 @@ pub fn build_screenshot_report(capture: &CapturedScreenshot) -> Result<String, S
         height: capture.height,
         content_hash,
         active_window_title: capture.active_window_title.as_deref(),
+        thumbnail_mime_type: thumbnail_base64.as_ref().map(|_| "image/jpeg"),
+        thumbnail_base64,
         data_base64: base64::engine::general_purpose::STANDARD.encode(&capture.jpeg_bytes),
     };
     serde_json::to_string(&payload)
@@ -135,6 +145,32 @@ fn encode_image_bytes(image_bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
         .decode()
         .ok()?;
     encode_rgba_buffer(image.to_rgba8())
+}
+
+fn encode_thumbnail_jpeg(image_bytes: &[u8]) -> Option<Vec<u8>> {
+    let image = ImageReader::new(Cursor::new(image_bytes))
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    let rgba = image.to_rgba8();
+    let (width, height) = (rgba.width(), rgba.height());
+    let resized = if width > THUMBNAIL_MAX_WIDTH {
+        let new_height =
+            ((height as f64) * (THUMBNAIL_MAX_WIDTH as f64) / (width as f64)).round() as u32;
+        image::imageops::resize(
+            &rgba,
+            THUMBNAIL_MAX_WIDTH,
+            new_height.max(1),
+            FilterType::Triangle,
+        )
+    } else {
+        rgba
+    };
+    let mut buffer = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut buffer, THUMBNAIL_JPEG_QUALITY);
+    encoder.encode_image(&resized).ok()?;
+    Some(buffer)
 }
 
 #[cfg(target_os = "linux")]
@@ -972,5 +1008,39 @@ mod tests {
         let guard = shared.lock().unwrap();
         assert!(guard.enabled);
         assert_eq!(guard.interval_seconds, 120);
+    }
+
+    #[test]
+    fn build_screenshot_report_includes_resized_thumbnail() {
+        let rgba = ImageBuffer::from_pixel(640, 360, Rgba([40u8, 120u8, 200u8, 255u8]));
+        let (jpeg_bytes, width, height) = encode_rgba_buffer(rgba).expect("capture encode");
+        assert_eq!(width, 640);
+        let capture = CapturedScreenshot {
+            linux_username: "child".to_string(),
+            jpeg_bytes,
+            width,
+            height,
+            active_window_title: Some("Lesson".to_string()),
+        };
+        let report = build_screenshot_report(&capture).expect("report should build");
+        let json: serde_json::Value = serde_json::from_str(&report).expect("valid json");
+        assert_eq!(
+            json.get("thumbnail_mime_type").and_then(|value| value.as_str()),
+            Some("image/jpeg")
+        );
+        let thumbnail_b64 = json
+            .get("thumbnail_base64")
+            .and_then(|value| value.as_str())
+            .expect("thumbnail present");
+        let thumbnail_bytes = base64::engine::general_purpose::STANDARD
+            .decode(thumbnail_b64)
+            .expect("valid base64");
+        let thumbnail = ImageReader::new(Cursor::new(thumbnail_bytes))
+            .with_guessed_format()
+            .expect("thumbnail format")
+            .decode()
+            .expect("thumbnail decodes");
+        assert_eq!(thumbnail.width(), THUMBNAIL_MAX_WIDTH);
+        assert_eq!(thumbnail.height(), 180);
     }
 }
